@@ -237,6 +237,8 @@ footer{border-top:1px solid var(--line);background:var(--bg2);padding:18px max(4
 </style>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 </head>
 <body>
 
@@ -258,7 +260,7 @@ footer{border-top:1px solid var(--line);background:var(--bg2);padding:18px max(4
         <option value="uz">O‘zbekcha</option>
         <option value="en">English</option>
       </select>
-      <span style="font-size:12px;color:var(--muted)" data-i="auth_closed">Регистрация отключена</span>
+      <span id="cloudStatus" style="font-size:12px;color:#6ee7b7">● Облако подключается...</span>
     </div>
   </div>
 </div>
@@ -857,6 +859,24 @@ const DEFAULT_USERS = [
   {username:"superadmin", pass:DEFAULT_SA_PASS, name:"Super Admin", role:"super_admin", xp:0, history:[], errorBank:{}, topicStats:{}}
 ];
 
+const firebaseConfig = {
+  apiKey: "AIzaSyACRujIuTLsGnFnoW6Dhm83l71BLnSAogI",
+  authDomain: "bilim-c98c0.firebaseapp.com",
+  projectId: "bilim-c98c0",
+  storageBucket: "bilim-c98c0.firebasestorage.app",
+  messagingSenderId: "661267303178",
+  appId: "1:661267303178:web:2ae8c3fa7d1b467ef4c8f3",
+  measurementId: "G-YXK4JZ3B25"
+};
+
+let fsDocRef = null;
+try{
+  firebase.initializeApp(firebaseConfig);
+  fsDocRef = firebase.firestore().collection("bilim").doc("shared_state");
+}catch(e){
+  console.warn("Firebase init error:", e);
+}
+
 let db = JSON.parse(localStorage.getItem("bilim_closed_db_v5") || "null") || {
   lang:"ru",
   users: DEFAULT_USERS,
@@ -869,8 +889,67 @@ let activeQuiz = null;
 let lastMistakesList = [];
 let timerInterval = null;
 let aiMode = "gemini";
+let cloudReady = false;
 
-function saveDB(){ localStorage.setItem("bilim_closed_db_v5", JSON.stringify(db)); }
+function updateCloudBadge(text, color){
+  const el = document.getElementById("cloudStatus");
+  if(el){ el.textContent = text; el.style.color = color || "#6ee7b7"; }
+}
+
+function saveDB(){
+  localStorage.setItem("bilim_closed_db_v5", JSON.stringify(db));
+  if(fsDocRef){
+    fsDocRef.set({
+      users: db.users || DEFAULT_USERS,
+      customQuestions: db.customQuestions || [],
+      groupMistakes: db.groupMistakes || {},
+      geminiApiKey: db.geminiApiKey || "",
+      updatedAt: Date.now()
+    }, {merge: true}).then(() => {
+      updateCloudBadge("● Облако синхронизировано", "#6ee7b7");
+    }).catch(err => {
+      console.error("Firestore save error:", err);
+      updateCloudBadge("● Ошибка облака", "#fca5a5");
+    });
+  }
+}
+
+if(fsDocRef){
+  fsDocRef.onSnapshot(snap => {
+    if(snap.exists){
+      const remote = snap.data() || {};
+      if(Array.isArray(remote.users) && remote.users.length) db.users = remote.users;
+      if(Array.isArray(remote.customQuestions)) db.customQuestions = remote.customQuestions;
+      if(remote.groupMistakes && typeof remote.groupMistakes === "object") db.groupMistakes = remote.groupMistakes;
+      if(typeof remote.geminiApiKey === "string") db.geminiApiKey = remote.geminiApiKey;
+      localStorage.setItem("bilim_closed_db_v5", JSON.stringify(db));
+      if(currentUser){
+        const updated = db.users.find(u => u.username === currentUser.username);
+        if(updated){ currentUser = updated; ensureUserFields(currentUser); }
+        renderSubjects();
+        renderErrorBankView();
+        renderDashboard();
+        renderLeaderboard();
+        updateAIStatusUI();
+        if(currentUser.role === "super_admin"){
+          renderAllParticipantsStats();
+          renderUsersTable();
+          renderAdminHardQuestions();
+        }
+      }
+      cloudReady = true;
+      updateCloudBadge("● Облако онлайн", "#6ee7b7");
+    } else {
+      // First-time seed to Firestore
+      saveDB();
+      cloudReady = true;
+      updateCloudBadge("● Облако создано", "#6ee7b7");
+    }
+  }, err => {
+    console.error("Firestore snapshot error:", err);
+    updateCloudBadge("● Локальный режим", "#fcd34d");
+  });
+}
 function t(k){ return (I18N[db.lang] && I18N[db.lang][k]) || I18N.ru[k] || k; }
 function getAllQuestions(){ return [...DEFAULT_QUESTIONS, ...(db.customQuestions || [])]; }
 function getLevel(xp){ return Math.floor(xp/100)+1; }
