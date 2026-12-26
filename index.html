@@ -896,9 +896,13 @@ function updateCloudBadge(text, color){
   if(el){ el.textContent = text; el.style.color = color || "#6ee7b7"; }
 }
 
-function saveDB(){
+function saveLocalOnly(){
   localStorage.setItem("bilim_closed_db_v5", JSON.stringify(db));
-  if(fsDocRef){
+}
+
+function saveDB(){
+  saveLocalOnly();
+  if(fsDocRef && cloudReady){
     fsDocRef.set({
       users: db.users || DEFAULT_USERS,
       customQuestions: db.customQuestions || [],
@@ -941,8 +945,8 @@ if(fsDocRef){
       updateCloudBadge("● Облако онлайн", "#6ee7b7");
     } else {
       // First-time seed to Firestore
-      saveDB();
       cloudReady = true;
+      saveDB();
       updateCloudBadge("● Облако создано", "#6ee7b7");
     }
   }, err => {
@@ -982,7 +986,7 @@ function setLang(lang){
   document.documentElement.lang = lang;
   document.getElementById("langSelect").value = lang;
   document.getElementById("authLangSelect").value = lang;
-  saveDB();
+  saveLocalOnly();
   document.querySelectorAll("[data-i]").forEach(el => el.textContent = t(el.dataset.i));
   renderAIChips();
   updateAIStatusUI();
